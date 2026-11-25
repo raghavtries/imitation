@@ -1,4 +1,3 @@
-# mlp bc policy w/ input/output normalization baked in
 import numpy as np
 import torch
 from torch import nn
@@ -38,4 +37,5 @@ class MLPPolicy(nn.Module):
         p = cls(ck["n_in"], ck["n_out"])
         p.load_state_dict(ck["state"])
         p.eval()
+        p.meta = ck["meta"]
         return p

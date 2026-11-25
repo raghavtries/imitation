@@ -1,11 +1,11 @@
-# ablations: timestamp misalignment, missing observations, demo quality
-# each variant: sync raw -> validate -> export lerobot -> train -> closed loop eval
+# ablations for timing drops and demo quality
 import argparse
 import csv
 import json
 from pathlib import Path
 
 from .collect import collect_episode
+from .dataset import FeatureCfg
 from .evaluate import evaluate
 from .export_lerobot import export
 from .sync import sync_dir
@@ -26,16 +26,20 @@ VARIANTS = {
     "noisy_demos": dict(raw="noisy"),
     "noisy_unfiltered": dict(raw="noisy", filter=False),
     "quarter_data": dict(raw="clean", frac=0.25),
+    "latest_obs": dict(raw="clean", estimator="latest"),
+    "no_contact": dict(raw="clean", contact=False),
+    "diverse_demos": dict(raw="diverse"),
 }
+RAW = {"clean": dict(noise=0.0, p_side=0.0), "noisy": dict(noise=0.04, p_side=0.0), "diverse": dict(noise=0.0, p_side=0.5)}
 
 
-def ensure_raw(root, name, episodes, noise):
+def ensure_raw(root, name, episodes, noise=0.0, p_side=0.0):
     d = root / "raw" / name
     if d.exists() and len(list(d.glob("ep_*"))) >= episodes:
         return d
-    print(f"collect {name}: {episodes} eps, noise {noise}", flush=True)
+    print(f"collect {name}: {episodes} eps, noise {noise}, p_side {p_side}", flush=True)
     for i in range(episodes):
-        collect_episode(d / f"ep_{i:06d}", seed=i, noise=noise)
+        collect_episode(d / f"ep_{i:06d}", seed=i, noise=noise, p_side=p_side)
     return d
 
 
@@ -51,8 +55,10 @@ def run_variant(root, name, cfg, epochs, eval_eps):
         print(f"{name:<20} no episodes passed validation", flush=True)
         return dict(variant=name, episodes=0, passed=0, val_loss=None, success=None, steps_on_success=None, n=0)
     export(aligned, root / "lerobot" / name, eps)
-    _, hist = train(root / "lerobot" / name, root / "ckpt" / f"{name}.pt", epochs=epochs, log=False)
+    fc = FeatureCfg(estimator=cfg.get("estimator", "kf"), contact=cfg.get("contact", True))
+    _, hist = train(root / "lerobot" / name, root / "ckpt" / f"{name}.pt", epochs=epochs, log=False, cfg=fc)
     ev = evaluate(str(root / "ckpt" / f"{name}.pt"), eval_eps)
+    ev.pop("per_seed")
     row = dict(variant=name, episodes=len(eps), passed=summary["passed"], val_loss=round(hist[-1][1], 4), **ev)
     print(f"{name:<20} eps {len(eps):>4}  val {row['val_loss']:.4f}  success {ev['success']:.2f}", flush=True)
     return row
@@ -67,8 +73,8 @@ def main():
     ap.add_argument("--only", nargs="*", default=None)
     a = ap.parse_args()
     root = Path(a.root)
-    ensure_raw(root, "clean", a.episodes, 0.0)
-    ensure_raw(root, "noisy", a.episodes, 0.04)
+    for name, kw in RAW.items():
+        ensure_raw(root, name, a.episodes, **kw)
     rows = [run_variant(root, n, c, a.epochs, a.eval_eps) for n, c in VARIANTS.items() if not a.only or n in a.only]
     out = root / "ablation.csv"
     with open(out, "w", newline="") as f:

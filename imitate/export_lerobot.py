@@ -1,4 +1,4 @@
-# export aligned episodes to lerobot dataset layout (v2.1: parquet + meta jsonl)
+# export to lerobot format
 import json
 from pathlib import Path
 
@@ -12,7 +12,8 @@ from .topics import JOINTS
 
 TASK = "push the cube onto the green goal"
 STATE = [f"q_{j}" for j in JOINTS] + [f"dq_{j}" for j in JOINTS]
-ENV = ["obj_x", "obj_y", "obj_yaw", "obj_age", "obj_valid", "goal_x", "goal_y"]
+ENV = ["obj_x", "obj_y", "obj_yaw", "obj_age", "obj_valid", "kf_x", "kf_y", "kf_vx", "kf_vy", "contact_force",
+       "contact_in_contact", "goal_x", "goal_y"]
 ACTION = [f"a_{j}" for j in JOINTS]
 
 
@@ -39,7 +40,11 @@ def export(aligned_dir, out, episodes, repo_id="local/push_cube"):
         meta = json.loads((Path(aligned_dir) / f"{name}.meta.json").read_text())
         n = len(df)
         df["goal_x"], df["goal_y"] = meta["goal"]
+        for c in ENV:
+            if c not in df:
+                df[c] = 0.0
         s, e, a = df[STATE].to_numpy(), df[ENV].to_numpy(), df[ACTION].to_numpy()
+        phase = df["phase"].to_numpy(np.int64) if "phase" in df else np.zeros(n, np.int64)
         done = np.zeros(n, bool)
         done[-1] = True
         table = pa.table({
@@ -51,6 +56,7 @@ def export(aligned_dir, out, episodes, repo_id="local/push_cube"):
             "episode_index": pa.array(np.full(n, ei, np.int64)),
             "index": pa.array(np.arange(index, index + n, dtype=np.int64)),
             "task_index": pa.array(np.zeros(n, np.int64)),
+            "expert_phase": pa.array(phase),
             "next.done": pa.array(done),
         })
         pq.write_table(table, out / "data" / "chunk-000" / f"episode_{ei:06d}.parquet")
@@ -73,6 +79,7 @@ def export(aligned_dir, out, episodes, repo_id="local/push_cube"):
             "episode_index": dict(dtype="int64", shape=[1], names=None),
             "index": dict(dtype="int64", shape=[1], names=None),
             "task_index": dict(dtype="int64", shape=[1], names=None),
+            "expert_phase": dict(dtype="int64", shape=[1], names=None),
             "next.done": dict(dtype="bool", shape=[1], names=None),
         },
     )

@@ -1,6 +1,4 @@
-// align multi rate topic logs onto action timeline
-// joint states: linear interp. object pose: latest causal msg, hold + age. optional offsets + drops
-// usage: stream_sync <episode_dir> <out.csv> [--act_offset s] [--obj_offset s] [--obj_drop p] [--max_age s] [--seed n] [--stamp header|recv]
+// align topic logs onto action times
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -79,6 +77,31 @@ int main(int argc, char** argv) {
   }
   std::stable_sort(objs.begin(), objs.end(), [&](const auto& a, const auto& b) { return a[sc] < b[sc]; });
 
+  struct Hold {
+    Table tab;
+    std::string prefix;
+    size_t i = 0;
+    std::vector<double> last;
+  };
+  std::vector<Hold> holds;
+  for (auto [file, prefix] : {std::pair<std::string, std::string>{"contact", "contact_"}, {"object_truth", "truth_"}}) {
+    Hold h;
+    if (!readCsv(dir + "/" + file + ".csv", h.tab)) continue;
+    std::stable_sort(h.tab.rows.begin(), h.tab.rows.end(), byTime);
+    h.prefix = prefix;
+    h.last.assign(h.tab.cols.size() - 1, 0.0);
+    holds.push_back(h);
+  }
+
+  std::ofstream od(out + ".obj.csv");
+  od.precision(9);
+  for (size_t i = 0; i < obj.cols.size(); ++i) od << (i ? "," : "") << obj.cols[i];
+  od << '\n';
+  for (const auto& r : objs) {
+    for (size_t i = 0; i < r.size(); ++i) od << (i ? "," : "") << r[i];
+    od << '\n';
+  }
+
   const int nj = int(js.cols.size()) - 1;
   const int na = int(act.cols.size()) - 1;
   int ox = obj.col("x"), oy = obj.col("y"), oyaw = obj.col("yaw"), ot = obj.col("t");
@@ -88,6 +111,8 @@ int main(int argc, char** argv) {
   f << "t";
   for (int i = 1; i <= nj; ++i) f << ',' << js.cols[i];
   f << ",obj_x,obj_y,obj_yaw,obj_age,obj_valid";
+  for (const auto& h : holds)
+    for (size_t i = 1; i < h.tab.cols.size(); ++i) f << ',' << h.prefix << h.tab.cols[i];
   for (int i = 1; i <= na; ++i) f << ',' << act.cols[i];
   f << '\n';
 
@@ -124,6 +149,13 @@ int main(int argc, char** argv) {
     f << t;
     for (double v : q) f << ',' << v;
     f << ',' << last_obj[0] << ',' << last_obj[1] << ',' << last_obj[2] << ',' << std::min(age, 1e3) << ',' << ok;
+    for (auto& h : holds) {
+      while (h.i < h.tab.rows.size() && h.tab.rows[h.i][0] <= t) {
+        h.last.assign(h.tab.rows[h.i].begin() + 1, h.tab.rows[h.i].end());
+        ++h.i;
+      }
+      for (double v : h.last) f << ',' << v;
+    }
     for (int i = 1; i <= na; ++i) f << ',' << a[i];
     f << '\n';
     ++frames;

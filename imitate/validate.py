@@ -1,4 +1,4 @@
-# demo validation. raw topic health + aligned sequence checks. pass/fail + quality score
+# demo checks
 import argparse
 import json
 import re

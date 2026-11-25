@@ -1,4 +1,4 @@
-# topic schema + bag style recorder. one csv per topic per episode
+# topic schema and recorder
 import csv
 import json
 from pathlib import Path
@@ -7,7 +7,9 @@ JOINTS = ["yaw", "shoulder", "elbow", "wrist"]
 TOPICS = {
     "joint_states": ["t"] + [f"q_{j}" for j in JOINTS] + [f"dq_{j}" for j in JOINTS],
     "object_pose": ["t", "recv", "x", "y", "yaw"],
-    "action": ["t"] + [f"a_{j}" for j in JOINTS],
+    "action": ["t"] + [f"a_{j}" for j in JOINTS] + ["phase"],
+    "contact": ["t", "force", "in_contact"],
+    "object_truth": ["t", "x", "y", "yaw"],
 }
 
 

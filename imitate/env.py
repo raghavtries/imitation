@@ -1,4 +1,4 @@
-# mujoco push env. camera emulation: latency, noise, drops
+# push env with fake camera
 import mujoco
 import numpy as np
 from pathlib import Path
@@ -18,6 +18,9 @@ class PushEnv:
         self.tip = self.m.site("tip").id
         self.goal_site = self.m.site("goal").id
         self.cube_q = self.m.joint("cube").qposadr[0]
+        self.pusher = self.m.geom("pusher").id
+        self.cube_geom = self.m.geom("cube_geom").id
+        self._f = np.zeros(6)
         names = ["yaw", "shoulder", "elbow", "wrist"]
         self.nq = len(names)
         self.qadr = np.array([self.m.joint(n).qposadr[0] for n in names])
@@ -66,8 +69,21 @@ class PushEnv:
         yaw = np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
         return np.array([p[0], p[1], yaw])
 
+    def contact(self):
+        force = 0.0
+        for i in range(self.d.ncon):
+            c = self.d.contact[i]
+            if {c.geom1, c.geom2} == {self.pusher, self.cube_geom}:
+                mujoco.mj_contactForce(self.m, self.d, i, self._f)
+                force += abs(self._f[0])
+        return force, float(force > 1e-6)
+
+    def progress(self, start):
+        d0 = np.linalg.norm(start - self.goal)
+        d = np.linalg.norm(self.cube_pose()[:2] - self.goal)
+        return float(np.clip(1 - d / max(d0, 1e-6), -1, 1))
+
     def camera(self):
-        # returns list of (capture_stamp, pose) that arrive by now
         out = []
         while self.t + 1e-9 >= self.next_cam:
             if self.rng.random() >= self.cam_drop:

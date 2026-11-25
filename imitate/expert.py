@@ -1,20 +1,27 @@
-# scripted pushing expert. dls ik on tip, phase machine. noise knob for demo quality
+# scripted push expert can approach from either side
 import numpy as np
 
 from .env import Z_PUSH
 
 HALF, R = 0.03, 0.02
 Z_HIGH = 0.32
+SIDE_OFF = 0.1
+PHASES = {"approach": 0, "side": 1, "behind": 2, "push": 3, "retreat": 4, "hold": 5}
 
 
 class Expert:
-    def __init__(self, noise=0.0, max_step=0.03, seed=0):
-        self.noise, self.max_step = noise, max_step
+    def __init__(self, noise=0.0, max_step=0.03, p_side=0.0, seed=0):
+        self.noise, self.max_step, self.p_side = noise, max_step, p_side
         self.rng = np.random.default_rng(seed)
-        self.phase = "approach"
+        self.reset()
 
     def reset(self):
         self.phase = "approach"
+        self.side = -1 if self.rng.random() < self.p_side else 1
+
+    @property
+    def phase_id(self):
+        return PHASES[self.phase]
 
     def ik(self, env, target):
         p = env.tip_pos()
@@ -33,17 +40,23 @@ class Expert:
         c = env.cube_pose()[:2]
         g = env.goal
         d = (g - c) / (np.linalg.norm(g - c) + 1e-9)
+        perp = np.array([-d[1], d[0]]) * self.side
         behind = c - d * (HALF + R + 0.03)
+        side = c + perp * SIDE_OFF - d * 0.03
         tip = env.tip_pos()
         lat = np.cross(np.append(d, 0), np.append(tip[:2] - c, 0))[2]
 
         if self.phase == "approach":
-            target = np.array([*behind, Z_HIGH])
-            if np.linalg.norm(tip[:2] - behind) < 0.015:
-                self.phase = "descend"
-        elif self.phase == "descend":
+            target = np.array([*side, Z_HIGH])
+            if np.linalg.norm(tip[:2] - side) < 0.02:
+                self.phase = "side"
+        elif self.phase == "side":
+            target = np.array([*side, Z_PUSH])
+            if abs(tip[2] - Z_PUSH) < 0.012:
+                self.phase = "behind"
+        elif self.phase == "behind":
             target = np.array([*behind, Z_PUSH])
-            if abs(tip[2] - Z_PUSH) < 0.01:
+            if np.linalg.norm(tip[:2] - behind) < 0.015:
                 self.phase = "push"
         elif self.phase == "push":
             target = np.array([*(c + d * 0.03), Z_PUSH])

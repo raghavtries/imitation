@@ -1,4 +1,4 @@
-<!-- 4 dof position controlled arm pushing a cube on a table -->
+<!-- arm pushing cube on table -->
 <mujoco model="push">
   <compiler angle="radian" autolimits="true"/>
   <option timestep="0.002" integrator="implicitfast"/>
@@ -14,7 +14,7 @@
     </body>
     <body name="cube" pos="0.45 0 0.23">
       <freejoint name="cube"/>
-      <geom type="box" size="0.03 0.03 0.03" mass="0.1" rgba="0.2 0.6 0.9 1"/>
+      <geom name="cube_geom" type="box" size="0.03 0.03 0.03" mass="0.1" rgba="0.2 0.6 0.9 1"/>
     </body>
     <site name="goal" pos="0.55 0.1 0.201" size="0.03 0.001" type="cylinder" rgba="0 1 0 0.4"/>
     <body name="base" pos="0 0 0.1" gravcomp="1">

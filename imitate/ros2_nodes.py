@@ -1,6 +1,4 @@
-# ros2 version of collection. sim node publishes topics, expert node commands, recorder node logs csvs
-# needs rclpy (ros2 humble+). same csv layout as collect.py so rest of pipeline unchanged
-# run: python3 -m imitate.ros2_nodes --out data/raw/ros --episodes 10
+# ros2 version of collect needs rclpy
 import argparse
 from pathlib import Path
 
@@ -97,7 +95,7 @@ if rclpy is not None:
             self.rec.write("object_pose", [stamp_of(m), self.sim.env.t, m.pose.position.x, m.pose.position.y, yaw])
 
         def on_cmd(self, m):
-            self.rec.write("action", [self.sim.env.t, *m.data])
+            self.rec.write("action", [self.sim.env.t, *m.data, -1])
 
 
 def run(out, episodes, noise, cam_drop):
