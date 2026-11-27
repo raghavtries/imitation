@@ -30,7 +30,12 @@ VARIANTS = {
     "no_contact": dict(raw="clean", contact=False),
     "diverse_demos": dict(raw="diverse"),
 }
-RAW = {"clean": dict(noise=0.0, p_side=0.0), "noisy": dict(noise=0.04, p_side=0.0), "diverse": dict(noise=0.0, p_side=0.5)}
+RAW = {"clean": dict(noise=0.0, p_side=0.0), "noisy": dict(noise=0.04, p_side=0.0), "diverse": dict(noise=0.0, p_side=0.5),
+       "side25": dict(noise=0.0, p_side=0.25)}
+DIVERSITY = {"clean": 0.0, "side25": 0.25, "diverse": 0.5}
+ARCH_LIST = ["single", "chunk", "diffusion"]
+OBS_CONDITIONS = {"nominal": dict(cam_drop=0.05, cam_latency=0.04), "delayed": dict(cam_drop=0.05, cam_latency=0.15),
+                  "missing": dict(cam_drop=0.5, cam_latency=0.04)}
 
 
 def ensure_raw(root, name, episodes, noise=0.0, p_side=0.0):
@@ -43,7 +48,7 @@ def ensure_raw(root, name, episodes, noise=0.0, p_side=0.0):
     return d
 
 
-def run_variant(root, name, cfg, epochs, eval_eps):
+def prepare(root, name, cfg):
     raw = root / "raw" / cfg["raw"]
     aligned = root / "aligned" / name
     sk = {k: cfg[k] for k in ("act_offset", "obj_offset", "obj_drop") if k in cfg}
@@ -51,17 +56,59 @@ def run_variant(root, name, cfg, epochs, eval_eps):
     summary, report = validate(raw, aligned, min_valid=0.0 if "obj_drop" in cfg else 0.8)
     eps = [k for k, v in report.items() if v["passed"] or not cfg.get("filter", True)]
     eps = eps[: max(1, int(len(eps) * cfg.get("frac", 1.0)))] if eps else []
+    if eps:
+        export(aligned, root / "lerobot" / name, eps)
+    return summary, eps
+
+
+def run_variant(root, name, cfg, epochs, eval_eps, arch="single"):
+    summary, eps = prepare(root, name, cfg)
     if not eps:
         print(f"{name:<20} no episodes passed validation", flush=True)
         return dict(variant=name, episodes=0, passed=0, val_loss=None, success=None, steps_on_success=None, n=0)
-    export(aligned, root / "lerobot" / name, eps)
     fc = FeatureCfg(estimator=cfg.get("estimator", "kf"), contact=cfg.get("contact", True))
-    _, hist = train(root / "lerobot" / name, root / "ckpt" / f"{name}.pt", epochs=epochs, log=False, cfg=fc)
+    _, hist = train(root / "lerobot" / name, root / "ckpt" / f"{name}.pt", epochs=epochs, log=False, cfg=fc, arch=arch)
     ev = evaluate(str(root / "ckpt" / f"{name}.pt"), eval_eps)
     ev.pop("per_seed")
     row = dict(variant=name, episodes=len(eps), passed=summary["passed"], val_loss=round(hist[-1][1], 4), **ev)
     print(f"{name:<20} eps {len(eps):>4}  val {row['val_loss']:.4f}  success {ev['success']:.2f}", flush=True)
     return row
+
+
+def write(rows, path):
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, rows[0].keys())
+        w.writeheader()
+        w.writerows(rows)
+    print(f"-> {path}")
+
+
+def suite_diversity(root, epochs, eval_eps):
+    rows = []
+    for raw, p in DIVERSITY.items():
+        _, eps = prepare(root, f"div_{raw}", dict(raw=raw))
+        for arch in ARCH_LIST:
+            ck = root / "ckpt" / f"div_{raw}_{arch}.pt"
+            train(root / "lerobot" / f"div_{raw}", ck, epochs=epochs, log=False, arch=arch)
+            ev = evaluate(str(ck), eval_eps)
+            ev.pop("per_seed")
+            rows.append(dict(p_side=p, arch=arch, episodes=len(eps), **ev))
+            print(f"p_side {p:<5} {arch:<10} success {ev['success']:.2f}  progress {ev['progress']:.2f}", flush=True)
+    write(rows, root / "diversity.csv")
+
+
+def suite_contact(root, epochs, eval_eps, arch="diffusion", raw="diverse"):
+    rows = []
+    _, eps = prepare(root, f"contact_{raw}", dict(raw=raw))
+    for contact in [True, False]:
+        ck = root / "ckpt" / f"contact_{raw}_{arch}_{int(contact)}.pt"
+        train(root / "lerobot" / f"contact_{raw}", ck, epochs=epochs, log=False, arch=arch, cfg=FeatureCfg(contact=contact))
+        for cond, kw in OBS_CONDITIONS.items():
+            ev = evaluate(str(ck), eval_eps, **kw)
+            ev.pop("per_seed")
+            rows.append(dict(arch=arch, contact=contact, condition=cond, **ev))
+            print(f"contact {str(contact):<6} {cond:<8} success {ev['success']:.2f}  progress {ev['progress']:.2f}", flush=True)
+    write(rows, root / "contact.csv")
 
 
 def main():
@@ -71,17 +118,18 @@ def main():
     ap.add_argument("--epochs", type=int, default=60)
     ap.add_argument("--eval_eps", type=int, default=50)
     ap.add_argument("--only", nargs="*", default=None)
+    ap.add_argument("--suite", default="variants", choices=["variants", "diversity", "contact"])
+    ap.add_argument("--arch", default="single", choices=ARCH_LIST)
     a = ap.parse_args()
     root = Path(a.root)
     for name, kw in RAW.items():
         ensure_raw(root, name, a.episodes, **kw)
-    rows = [run_variant(root, n, c, a.epochs, a.eval_eps) for n, c in VARIANTS.items() if not a.only or n in a.only]
-    out = root / "ablation.csv"
-    with open(out, "w", newline="") as f:
-        w = csv.DictWriter(f, rows[0].keys())
-        w.writeheader()
-        w.writerows(rows)
-    print(f"-> {out}")
+    if a.suite == "diversity":
+        return suite_diversity(root, a.epochs, a.eval_eps)
+    if a.suite == "contact":
+        return suite_contact(root, a.epochs, a.eval_eps, a.arch if a.arch != "single" else "diffusion")
+    rows = [run_variant(root, n, c, a.epochs, a.eval_eps, a.arch) for n, c in VARIANTS.items() if not a.only or n in a.only]
+    write(rows, root / "ablation.csv")
 
 
 if __name__ == "__main__":

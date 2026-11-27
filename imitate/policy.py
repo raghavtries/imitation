@@ -27,6 +27,10 @@ class MLPPolicy(nn.Module):
     def act(self, feat):
         return self(torch.as_tensor(np.asarray(feat, np.float32))[None])[0].numpy()
 
+    @torch.no_grad()
+    def act_batch(self, X):
+        return self(torch.as_tensor(X)).numpy()
+
     def save(self, path, meta=None):
         torch.save(dict(state=self.state_dict(), n_in=self.net[0].in_features, n_out=self.net[-1].out_features,
                         meta=meta or {}), path)
@@ -39,3 +43,16 @@ class MLPPolicy(nn.Module):
         p.eval()
         p.meta = ck["meta"]
         return p
+
+
+def load_any(path):
+    ck = torch.load(path, weights_only=False)
+    if ck["meta"].get("arch") == "diffusion":
+        from .diffusion import DiffusionPolicy
+
+        return DiffusionPolicy.from_ckpt(ck)
+    p = MLPPolicy(ck["n_in"], ck["n_out"])
+    p.load_state_dict(ck["state"])
+    p.eval()
+    p.meta = ck["meta"]
+    return p
